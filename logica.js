@@ -13,11 +13,12 @@ const LIMITES = {
 
 // Lo que cambia segun el vehiculo. Tambien PROVISIONAL.
 // acel: limite de movimiento brusco; seco y mojado: desaceleracion al frenar (m/s^2);
-// velMin, vel y velMax: rango de la calculadora de frenado (km/h).
+// velMin, vel y velMax: rango de la calculadora de frenado (km/h);
+// tope y paso: escala del velocimetro (km/h).
 const VEHICULOS = {
-  carro: { nombre: "el carro", acel: 3.0, seco: 7, mojado: 4, velMin: 10, vel: 60, velMax: 120 },
-  moto: { nombre: "la moto", acel: 3.0, seco: 6, mojado: 3.5, velMin: 10, vel: 60, velMax: 120 },
-  bici: { nombre: "la bici", acel: 2.5, seco: 4, mojado: 2, velMin: 5, vel: 20, velMax: 50 },
+  carro: { nombre: "el carro", acel: 3.0, seco: 7, mojado: 4, velMin: 10, vel: 60, velMax: 120, tope: 160, paso: 20 },
+  moto: { nombre: "la moto", acel: 3.0, seco: 6, mojado: 3.5, velMin: 10, vel: 60, velMax: 120, tope: 140, paso: 20 },
+  bici: { nombre: "la bici", acel: 2.5, seco: 4, mojado: 2, velMin: 5, vel: 20, velMax: 50, tope: 60, paso: 10 },
 };
 
 const punto = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];

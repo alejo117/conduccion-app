@@ -40,6 +40,17 @@
 
   .grande { text-align: center; }
   .grande b { display: block; font-size: 6rem; line-height: 1; letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
+  #tablero { display: block; width: 100%; max-width: 380px; margin: 0 auto; }
+  #tablero + b { font-size: 3.6rem; margin-top: -84px; }
+  #tablero[hidden] + b { font-size: 6rem; margin-top: 0; }
+  .pista, .avance { fill: none; stroke: var(--linea); stroke-width: 10; stroke-linecap: round; }
+  .avance { stroke: var(--accion); stroke-dasharray: 0 100; transition: stroke-dasharray .8s; }
+  .rayas { stroke: var(--tinta2); stroke-width: 2; }
+  .cifras { fill: var(--tinta2); font-size: 14px; text-anchor: middle; dominant-baseline: central; }
+  .aguja { fill: #dc3c3d; transform-origin: 150px 150px; transform: rotate(-120deg); transition: transform .8s; }
+  @media (prefers-reduced-motion: reduce) { .aguja, .avance { transition: none; } }
+  .opcion { display: flex; align-items: center; justify-content: space-between; min-height: 48px; margin-top: 8px; padding: 0 4px; }
+  .opcion input { width: 24px; height: 24px; accent-color: var(--accion); }
   .pareja { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
   .pareja .tarjeta { margin: 0; padding: 14px 16px; }
   .pareja b { display: block; font-size: 1.8rem; line-height: 1.2; font-variant-numeric: tabular-nums; }
@@ -80,9 +91,18 @@
   <label><input type="radio" name="vehiculo" value="moto">Moto</label>
   <label><input type="radio" name="vehiculo" value="bici">Bici</label>
 </fieldset>
+<label class="opcion" id="opcionAguja">Velocímetro con aguja<input type="checkbox" id="conAguja" checked></label>
 
 <section id="vivo" hidden>
-  <div class="tarjeta grande"><b id="velocidad">--</b><span class="nota">km/h</span></div>
+  <div class="tarjeta grande">
+    <svg id="tablero" viewBox="0 0 300 225" aria-hidden="true">
+      <path class="pista" d="M41.7 212.5A125 125 0 1 1 258.3 212.5"/>
+      <path class="avance" id="avance" pathLength="100" d="M41.7 212.5A125 125 0 1 1 258.3 212.5"/>
+      <g id="marcas"></g>
+      <path class="aguja" id="aguja" d="M146 150L149 52h2L154 150z"/>
+      <circle cx="150" cy="150" r="9" fill="#dc3c3d"/>
+    </svg>
+    <b id="velocidad">--</b><span class="nota">km/h</span></div>
   <div class="pareja">
     <div class="tarjeta"><span class="nota">Tiempo</span><b id="tiempo">0:00</b></div>
     <div class="tarjeta" id="cajaAcel"><span class="nota">Aceleración, m/s²</span><b id="acel">--</b></div>
@@ -157,7 +177,30 @@ function alUbicar(p) {
   // Solo se guarda la velocidad, nunca la ubicacion.
   if (p.coords.speed === null || p.coords.accuracy > 20) return;
   velocidades.push({ t: (performance.now() - inicio) / 1000, v: p.coords.speed });
-  $("velocidad").textContent = Math.round(p.coords.speed * 3.6);
+  mostrarVelocidad(p.coords.speed * 3.6);
+}
+
+// Velocimetro: la aguja va de -120 a 120 grados, de 0 al tope del vehiculo.
+function dibujarTablero() {
+  const { tope, paso } = VEHICULOS[vehiculoViaje];
+  let rayas = "", cifras = "";
+  for (let v = 0; v <= tope; v += paso / 2) {
+    const ang = (-120 + 240 * v / tope) * Math.PI / 180, s = Math.sin(ang), c = -Math.cos(ang);
+    const grande = v % paso === 0, r = grande ? 104 : 109;
+    rayas += `<line x1="${150 + 114 * s}" y1="${150 + 114 * c}" x2="${150 + r * s}" y2="${150 + r * c}"/>`;
+    if (grande) cifras += `<text x="${150 + 88 * s}" y="${150 + 88 * c}">${v}</text>`;
+  }
+  $("marcas").innerHTML = `<g class="rayas">${rayas}</g><g class="cifras">${cifras}</g>`;
+}
+
+function mostrarVelocidad(kmh) {
+  // Quieto, el GPS marca 1 o 2 km/h que no son reales. Solo se ocultan en pantalla.
+  const v = kmh < 3 ? 0 : Math.round(kmh);
+  const parte = Math.min(1, v / VEHICULOS[vehiculoViaje].tope);
+  $("velocidad").textContent = v;
+  $("aguja").style.transform = `rotate(${-120 + 240 * parte}deg)`;
+  $("avance").style.strokeDasharray = `${parte * 100} 100`;
+  $("avance").style.visibility = parte ? "visible" : "hidden";
 }
 
 async function pantallaEncendida() {
@@ -191,6 +234,9 @@ async function iniciar() {
   }
   muestras = []; velocidades = []; ultimasMuestras = 0;
   vehiculoViaje = vehiculo;
+  dibujarTablero();
+  mostrarVelocidad(0);
+  $("tablero").toggleAttribute("hidden", !$("conAguja").checked);
   inicio = performance.now();
   grabando = true;
   window.addEventListener("devicemotion", alMover);
@@ -202,7 +248,7 @@ async function iniciar() {
   $("velocidad").textContent = $("acel").textContent = $("hz").textContent = "--";
   $("tiempo").textContent = "0:00";
   $("vivo").hidden = false;
-  $("resultado").hidden = $("calculadora").hidden = $("ayuda").hidden = $("vehiculos").hidden = true;
+  $("resultado").hidden = $("calculadora").hidden = $("ayuda").hidden = $("vehiculos").hidden = $("opcionAguja").hidden = true;
   $("boton").textContent = "Terminar viaje"; $("boton").className = "parar";
 }
 
@@ -213,7 +259,7 @@ function terminar() {
   bloqueo?.release(); bloqueo = null;
   clearInterval(reloj);
   $("vivo").hidden = true;
-  $("calculadora").hidden = $("ayuda").hidden = $("vehiculos").hidden = false;
+  $("calculadora").hidden = $("ayuda").hidden = $("vehiculos").hidden = $("opcionAguja").hidden = false;
   $("boton").textContent = "Iniciar otro viaje"; $("boton").className = "";
   if (!muestras.length) return aviso("No se grabó nada: no llegaron datos de los sensores.");
   mostrar(analizar(muestras, velocidades, { ...LIMITES, acel: VEHICULOS[vehiculoViaje].acel }));
@@ -289,6 +335,8 @@ function calcularFrenado() {
 
 $("boton").onclick = () => (grabando ? terminar() : iniciar());
 $("descargar").onclick = descargar;
+$("conAguja").checked = localStorage.getItem("aguja") !== "no";
+$("conAguja").onchange = (e) => localStorage.setItem("aguja", e.target.checked ? "si" : "no");
 $("fv").oninput = $("fa").oninput = calcularFrenado;
 // Al salir de la pagina el bloqueo de pantalla se pierde: se pide otra vez al volver.
 document.addEventListener("visibilitychange", () => {

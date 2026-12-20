@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Comportamiento de conducción</title>
+<style>
+  :root { color-scheme: light dark; --borde: #8886; --suave: #8882; --alerta: #c62828; --accion: #1565c0; }
+  * { box-sizing: border-box; }
+  body { font: 17px/1.45 system-ui, sans-serif; max-width: 520px; margin: 0 auto; padding: 20px 16px 40px; }
+  h1 { font-size: 1.4rem; margin: 0 0 4px; }
+  h2 { font-size: 1.1rem; margin: 32px 0 8px; }
+  button { font: inherit; font-weight: 600; width: 100%; padding: 16px; border: 0; border-radius: 10px; background: var(--accion); color: #fff; }
+  button.parar { background: var(--alerta); }
+  button.suave { background: var(--suave); color: inherit; margin-top: 12px; }
+  .vivo { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 16px 0; }
+  .vivo div { border: 1px solid var(--borde); border-radius: 10px; padding: 12px; }
+  .vivo b { display: block; font-size: 1.7rem; font-variant-numeric: tabular-nums; }
+  .vivo .brusco { background: var(--alerta); color: #fff; }
+  .puntaje { font-size: 4.5rem; font-weight: 700; line-height: 1.1; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 8px 4px; border-bottom: 1px solid var(--borde); }
+  label { display: block; margin: 10px 0; }
+  input { font: inherit; width: 100%; padding: 10px; border: 1px solid var(--borde); border-radius: 8px; margin-top: 4px; }
+  .nota { font-size: .9rem; opacity: .8; }
+  #aviso:not(:empty) { border-left: 4px solid var(--alerta); padding: 8px 12px; margin: 12px 0; }
+</style>
+</head>
+<body>
+<h1>Comportamiento de conducción</h1>
+<p class="nota">Deja el celular fijo y con la pantalla encendida. Dale iniciar antes de arrancar y no lo toques manejando.</p>
+<button id="boton">Iniciar viaje</button>
+<div id="aviso" role="status"></div>
+
+<section id="vivo" hidden>
+  <div class="vivo">
+    <div>Tiempo<b id="tiempo">0:00</b></div>
+    <div>Velocidad<b id="velocidad">--</b>km/h</div>
+    <div id="cajaAcel">Aceleración<b id="acel">--</b>m/s²</div>
+    <div>Lecturas<b id="hz">--</b>por segundo</div>
+  </div>
+</section>
+
+<section id="resultado" hidden>
+  <h2>Puntaje del viaje</h2>
+  <div class="puntaje" id="puntaje"></div>
+  <p id="resumen"></p>
+  <table id="tabla"><thead><tr><th>Momento</th><th>Qué pasó</th><th>Medida</th></tr></thead><tbody></tbody></table>
+  <button class="suave" id="descargar">Descargar datos (CSV)</button>
+  <p class="nota">El archivo lleva sensores y velocidad, sin ubicación.</p>
+</section>
+
+<h2>Distancia de frenado</h2>
+<label>Velocidad (km/h)<input id="fv" type="number" inputmode="decimal" min="0" value="60"></label>
+<label>Desaceleración (m/s²)<input id="fa" type="number" inputmode="decimal" min="0.1" step="0.1" value="7"></label>
+<p id="frenado"></p>
+<p class="nota">Desde que se pisa el freno. No incluye el tiempo de reacción.</p>
+
+<script src="logica.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+let grabando = false, inicio = 0, muestras = [], velocidades = [], gps = null, bloqueo = null, reloj = null;
+let ultimasMuestras = 0;
+
+const aviso = (texto) => { $("aviso").textContent = texto; };
+const minutos = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+const eje = (o) => [o.x, o.y, o.z];
+
+function alMover(e) {
+  const a = e.acceleration, g = e.accelerationIncludingGravity, r = e.rotationRate;
+  if (!a || !g || !r || a.x === null || g.x === null || r.alpha === null) return;
+  const rad = Math.PI / 180;
+  // En los navegadores alpha, beta y gamma de rotationRate son los ejes x, y, z.
+  muestras.push({
+    t: (performance.now() - inicio) / 1000,
+    lineal: eje(a), total: eje(g),
+    giro: [r.alpha * rad, r.beta * rad, r.gamma * rad],
+  });
+}
+
+function alUbicar(p) {
+  // Solo se guarda la velocidad, nunca la ubicacion.
+  if (p.coords.speed === null || p.coords.accuracy > 20) return;
+  velocidades.push({ t: (performance.now() - inicio) / 1000, v: p.coords.speed });
+  $("velocidad").textContent = Math.round(p.coords.speed * 3.6);
+}
+
+async function pantallaEncendida() {
+  try { bloqueo = await navigator.wakeLock.request("screen"); }
+  catch { aviso("No pude dejar la pantalla encendida. Sube el tiempo de apagado en los ajustes del celular."); }
+}
+
+function refrescar() {
+  const s = (performance.now() - inicio) / 1000;
+  $("tiempo").textContent = minutos(s);
+  $("hz").textContent = muestras.length - ultimasMuestras;
+  ultimasMuestras = muestras.length;
+  if (!muestras.length) {
+    if (s > 2) aviso("No llegan datos de los sensores. Abre la página en Chrome, en un celular con giroscopio y con enlace https.");
+    return;
+  }
+  // Lo mas fuerte del ultimo segundo
+  const ultimas = muestras.slice(-60), arriba = direccionArriba(ultimas);
+  const pico = Math.max(...ultimas.map((m, i) => horizontal(m.lineal, arriba[i])));
+  $("acel").textContent = pico.toFixed(1);
+  $("cajaAcel").classList.toggle("brusco", pico > LIMITES.acel);
+}
+
+async function iniciar() {
+  aviso("");
+  if (!window.isSecureContext) return aviso("Los sensores solo funcionan con un enlace https.");
+  if (typeof DeviceMotionEvent === "undefined") return aviso("Este navegador no da acceso a los sensores.");
+  if (DeviceMotionEvent.requestPermission) { // iPhone pide permiso aparte
+    const permiso = await DeviceMotionEvent.requestPermission().catch(() => "denied");
+    if (permiso !== "granted") return aviso("Sin permiso de movimiento no se puede medir.");
+  }
+  muestras = []; velocidades = []; ultimasMuestras = 0;
+  inicio = performance.now();
+  grabando = true;
+  window.addEventListener("devicemotion", alMover);
+  gps = navigator.geolocation?.watchPosition(alUbicar,
+    () => aviso("Sin GPS no puedo distinguir frenadas de aceleradas, pero sigo midiendo."),
+    { enableHighAccuracy: true, maximumAge: 0 });
+  pantallaEncendida();
+  reloj = setInterval(refrescar, 1000);
+  $("velocidad").textContent = $("acel").textContent = $("hz").textContent = "--";
+  $("tiempo").textContent = "0:00";
+  $("vivo").hidden = false; $("resultado").hidden = true;
+  $("boton").textContent = "Terminar viaje"; $("boton").className = "parar";
+}
+
+function terminar() {
+  grabando = false;
+  window.removeEventListener("devicemotion", alMover);
+  if (gps != null) navigator.geolocation.clearWatch(gps);
+  bloqueo?.release(); bloqueo = null;
+  clearInterval(reloj);
+  $("vivo").hidden = true;
+  $("boton").textContent = "Iniciar viaje"; $("boton").className = "";
+  if (!muestras.length) return aviso("No se grabó nada: no llegaron datos de los sensores.");
+  mostrar(analizar(muestras, velocidades));
+}
+
+function mostrar(r) {
+  $("puntaje").textContent = r.puntaje;
+  $("resumen").textContent = `Duración ${minutos(r.duracion)}. Movimientos bruscos: ${r.bruscos.length}. Giros: ${r.giros.length}.`;
+  const nombres = { frenada: "Frenada brusca", acelerada: "Acelerada brusca", curva: "Curva brusca", "sin clasificar": "Movimiento brusco" };
+  const filas = [
+    ...r.bruscos.map((b) => [b.inicio, nombres[b.tipo], `${b.pico.toFixed(1)} m/s²`]),
+    ...r.giros.map((g) => [g.inicio, g.angulo > 0 ? "Giro a la izquierda" : "Giro a la derecha", `${Math.abs(g.angulo).toFixed(0)}°`]),
+  ].sort((a, b) => a[0] - b[0]);
+  const cuerpo = $("tabla").tBodies[0];
+  cuerpo.replaceChildren(...filas.map(([t, ...resto]) => {
+    const tr = document.createElement("tr");
+    for (const texto of [minutos(t), ...resto]) tr.insertCell().textContent = texto;
+    return tr;
+  }));
+  $("tabla").hidden = !filas.length;
+  $("resultado").hidden = false;
+}
+
+function descargar() {
+  const lineas = ["t,lineal_x,lineal_y,lineal_z,total_x,total_y,total_z,giro_x,giro_y,giro_z,velocidad"];
+  let k = -1;
+  for (const m of muestras) {
+    while (k + 1 < velocidades.length && velocidades[k + 1].t <= m.t) k++;
+    lineas.push([m.t, ...m.lineal, ...m.total, ...m.giro].map((n) => n.toFixed(4)).join(",") + "," + (k < 0 ? "" : velocidades[k].v.toFixed(2)));
+  }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([lineas.join("\n")], { type: "text/csv" }));
+  a.download = `viaje_${new Date().toISOString().slice(0, 16).replace(/[T:]/g, "-")}.csv`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+function calcularFrenado() {
+  const v = Number($("fv").value), a = Number($("fa").value);
+  if (!(v >= 0) || !(a > 0)) { $("frenado").textContent = "Revisa los valores."; return; }
+  const f = frenado(v, a);
+  $("frenado").textContent = `Se detiene en ${f.distancia.toFixed(1)} m y ${f.tiempo.toFixed(1)} s.`;
+}
+
+$("boton").onclick = () => (grabando ? terminar() : iniciar());
+$("descargar").onclick = descargar;
+$("fv").oninput = $("fa").oninput = calcularFrenado;
+// Al salir de la pagina el bloqueo de pantalla se pierde: se pide otra vez al volver.
+document.addEventListener("visibilitychange", () => {
+  if (grabando && document.visibilityState === "visible") pantallaEncendida();
+});
+calcularFrenado();
+</script>
+</body>
+</html>

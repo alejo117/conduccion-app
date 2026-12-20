@@ -4,6 +4,7 @@ const LIMITES = {
   acel: 3.0,        // m/s^2, desde aqui el movimiento cuenta como brusco
   giro: 0.2,        // rad/s, desde aqui se considera que esta girando
   anguloMin: 30,    // grados, giro minimo para contarlo
+  anguloCurva: 8,   // grados que debe girar en un movimiento brusco para ser curva
   duracionMin: 0.1, // s, un pico mas corto que esto se toma como ruido
   separacion: 0.5,  // s, picos mas cercanos que esto son un solo evento
   puntosPorEvento: 5,
@@ -68,13 +69,16 @@ function analizar(muestras, velocidades = [], lim = LIMITES) {
   const bruscos = agrupar(muestras, (i) => h[i] > lim.acel, lim.separacion)
     .filter(([a, b]) => t(b) - t(a) >= lim.duracionMin)
     .map(([a, b]) => {
-      let pico = 0, sumaW = 0;
-      for (let i = a; i <= b; i++) { pico = Math.max(pico, h[i]); sumaW += w[i]; }
+      let pico = 0, angulo = 0;
+      for (let i = a; i <= b; i++) {
+        pico = Math.max(pico, h[i]);
+        if (i > 0) angulo += w[i] * (t(i) - t(i - 1)) * 180 / Math.PI;
+      }
       // El sensor no sabe donde es "adelante": se distingue con giro y GPS.
       let tipo = "sin clasificar";
       const antes = velocidadEn(velocidades, t(a) - 1);
       const despues = velocidadEn(velocidades, t(b) + 1);
-      if (Math.abs(sumaW / (b - a + 1)) > lim.giro) tipo = "curva";
+      if (Math.abs(angulo) >= lim.anguloCurva) tipo = "curva";
       else if (antes !== null && despues !== null && Math.abs(despues - antes) > 1)
         tipo = despues < antes ? "frenada" : "acelerada";
       return { inicio: t(a), fin: t(b), pico, tipo };

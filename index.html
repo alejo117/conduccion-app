@@ -5,56 +5,116 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Comportamiento de conducción</title>
 <style>
-  :root { color-scheme: light dark; --borde: #8886; --suave: #8882; --alerta: #c62828; --accion: #1565c0; }
+  :root {
+    color-scheme: light dark;
+    --fondo: #eef2f4; --tarjeta: #fff; --tinta: #16232b; --tinta2: #52636d; --linea: #d9e1e5;
+    --accion: #0b5c72; --sobre-accion: #fff;
+    --bien: #0aac23; --medio: #fbb315; --mal: #dc3c3d;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --fondo: #0e1519; --tarjeta: #182228; --tinta: #eaf0f3; --tinta2: #9fb0b9; --linea: #2b3941;
+      --accion: #5cc3dc; --sobre-accion: #08222a;
+    }
+  }
   * { box-sizing: border-box; }
-  body { font: 17px/1.45 system-ui, sans-serif; max-width: 520px; margin: 0 auto; padding: 20px 16px 40px; }
-  h1 { font-size: 1.4rem; margin: 0 0 4px; }
-  h2 { font-size: 1.1rem; margin: 32px 0 8px; }
-  button { font: inherit; font-weight: 600; width: 100%; padding: 16px; border: 0; border-radius: 10px; background: var(--accion); color: #fff; }
-  button.parar { background: var(--alerta); }
-  button.suave { background: var(--suave); color: inherit; margin-top: 12px; }
-  .vivo { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 16px 0; }
-  .vivo div { border: 1px solid var(--borde); border-radius: 10px; padding: 12px; }
-  .vivo b { display: block; font-size: 1.7rem; font-variant-numeric: tabular-nums; }
-  .vivo .brusco { background: var(--alerta); color: #fff; }
-  .puntaje { font-size: 4.5rem; font-weight: 700; line-height: 1.1; }
-  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-  th, td { text-align: left; padding: 8px 4px; border-bottom: 1px solid var(--borde); }
-  label { display: block; margin: 10px 0; }
-  input { font: inherit; width: 100%; padding: 10px; border: 1px solid var(--borde); border-radius: 8px; margin-top: 4px; }
-  .nota { font-size: .9rem; opacity: .8; }
-  #aviso:not(:empty) { border-left: 4px solid var(--alerta); padding: 8px 12px; margin: 12px 0; }
+  [hidden] { display: none !important; }
+  body { font: 17px/1.45 system-ui, sans-serif; max-width: 520px; margin: 0 auto; padding: 24px 16px 48px; background: var(--fondo); color: var(--tinta); }
+  h1 { font-size: 1.6rem; line-height: 1.15; letter-spacing: -.02em; margin: 0 0 6px; }
+  h2 { font-size: 1.15rem; margin: 0 0 6px; }
+  p { margin: 0; }
+  .nota { font-size: .92rem; color: var(--tinta2); }
+  .tarjeta { background: var(--tarjeta); border-radius: 18px; padding: 20px; margin-top: 16px; }
+  button { font: inherit; font-weight: 650; width: 100%; min-height: 60px; margin-top: 20px; border: 0; border-radius: 16px; background: var(--accion); color: var(--sobre-accion); }
+  button.parar { background: #c32f30; color: #fff; }
+  button.suave { min-height: 48px; background: none; color: var(--accion); border: 1.5px solid var(--linea); }
+  :focus-visible { outline: 3px solid var(--accion); outline-offset: 3px; }
+  #aviso:not(:empty) { margin-top: 16px; padding: 12px 16px; border-radius: 12px; background: var(--medio); color: #0b0b0b; }
+
+  .grande { text-align: center; }
+  .grande b { display: block; font-size: 6rem; line-height: 1; letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
+  .pareja { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
+  .pareja .tarjeta { margin: 0; padding: 14px 16px; }
+  .pareja b { display: block; font-size: 1.8rem; line-height: 1.2; font-variant-numeric: tabular-nums; }
+  .brusco { background: #c32f30; color: #fff; }
+  .brusco .nota { color: #fff; }
+
+  #nivel { --nivel: var(--bien); }
+  #nivel.medio { --nivel: var(--medio); }
+  #nivel.mal { --nivel: var(--mal); }
+  .puntaje { display: flex; align-items: baseline; gap: 8px; }
+  .puntaje b { font-size: 5rem; line-height: 1; letter-spacing: -.04em; }
+  .barra { height: 10px; border-radius: 5px; margin: 14px 0; background: color-mix(in srgb, var(--nivel) 25%, var(--tarjeta)); overflow: hidden; }
+  .barra i { display: block; height: 100%; border-radius: 5px; background: var(--nivel); }
+  .veredicto { font-size: 1.15rem; font-weight: 650; }
+  .veredicto::before { content: "\2713"; display: inline-grid; place-items: center; width: 1.5em; height: 1.5em; margin-right: 8px; border-radius: 50%; background: var(--nivel); color: #0b0b0b; font-size: .85em; }
+  .medio .veredicto::before, .mal .veredicto::before { content: "!"; }
+
+  ul { list-style: none; margin: 0; padding: 0; }
+  li { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 12px 0; border-top: 1px solid var(--linea); font-variant-numeric: tabular-nums; }
+  li .nota { display: inline-block; min-width: 3em; }
+  summary { font-weight: 650; min-height: 32px; cursor: pointer; }
+
+  .fila { display: flex; justify-content: space-between; margin-top: 18px; }
+  input[type=range] { width: 100%; height: 40px; margin: 0; accent-color: var(--accion); }
+  select { font: inherit; width: 100%; min-height: 48px; padding: 0 12px; margin-top: 6px; border: 1.5px solid var(--linea); border-radius: 12px; background: var(--tarjeta); color: inherit; }
+  .metros { font-size: 2.6rem; font-weight: 700; letter-spacing: -.03em; line-height: 1.1; margin-top: 20px; }
 </style>
 </head>
 <body>
-<h1>Comportamiento de conducción</h1>
-<p class="nota">Deja el celular fijo y con la pantalla encendida. Dale iniciar antes de arrancar y no lo toques manejando.</p>
+<header>
+  <h1>Comportamiento de conducción</h1>
+  <p class="nota" id="ayuda">Mide qué tan brusco fue el viaje con los sensores del celular. Déjalo fijo, con la pantalla encendida, y dale iniciar antes de arrancar.</p>
+</header>
+
+<section id="vivo" hidden>
+  <div class="tarjeta grande"><b id="velocidad">--</b><span class="nota">km/h</span></div>
+  <div class="pareja">
+    <div class="tarjeta"><span class="nota">Tiempo</span><b id="tiempo">0:00</b></div>
+    <div class="tarjeta" id="cajaAcel"><span class="nota">Aceleración, m/s²</span><b id="acel">--</b></div>
+  </div>
+  <p class="nota" style="margin-top:12px"><span id="hz">--</span> lecturas por segundo</p>
+</section>
+
 <button id="boton">Iniciar viaje</button>
 <div id="aviso" role="status"></div>
 
-<section id="vivo" hidden>
-  <div class="vivo">
-    <div>Tiempo<b id="tiempo">0:00</b></div>
-    <div>Velocidad<b id="velocidad">--</b>km/h</div>
-    <div id="cajaAcel">Aceleración<b id="acel">--</b>m/s²</div>
-    <div>Lecturas<b id="hz">--</b>por segundo</div>
-  </div>
-</section>
-
 <section id="resultado" hidden>
-  <h2>Puntaje del viaje</h2>
-  <div class="puntaje" id="puntaje"></div>
-  <p id="resumen"></p>
-  <table id="tabla"><thead><tr><th>Momento</th><th>Qué pasó</th><th>Medida</th></tr></thead><tbody></tbody></table>
+  <div class="tarjeta" id="nivel">
+    <h2>Puntaje del viaje</h2>
+    <div class="puntaje"><b id="puntaje"></b><span class="nota">de 100</span></div>
+    <div class="barra" aria-hidden="true"><i id="relleno"></i></div>
+    <p class="veredicto" id="veredicto"></p>
+    <p class="nota" id="resumen" style="margin-top:8px"></p>
+  </div>
+  <div class="tarjeta">
+    <h2>Lo que te bajó puntos</h2>
+    <p class="nota" id="notaBruscos"></p>
+    <ul id="bruscos" style="margin-top:12px"></ul>
+  </div>
+  <details class="tarjeta" id="cajaGiros">
+    <summary id="tituloGiros"></summary>
+    <p class="nota">Girar no baja puntos. Solo cuenta si la curva fue brusca.</p>
+    <ul id="giros" style="margin-top:12px"></ul>
+  </details>
   <button class="suave" id="descargar">Descargar datos (CSV)</button>
-  <p class="nota">El archivo lleva sensores y velocidad, sin ubicación.</p>
+  <p class="nota" style="margin-top:8px">Lleva sensores y velocidad, sin tu ubicación.</p>
 </section>
 
-<h2>Distancia de frenado</h2>
-<label>Velocidad (km/h)<input id="fv" type="number" inputmode="decimal" min="0" value="60"></label>
-<label>Desaceleración (m/s²)<input id="fa" type="number" inputmode="decimal" min="0.1" step="0.1" value="7"></label>
-<p id="frenado"></p>
-<p class="nota">Desde que se pisa el freno. No incluye el tiempo de reacción.</p>
+<section class="tarjeta" id="calculadora">
+  <h2>¿Cuánto necesitas para frenar?</h2>
+  <p class="nota" id="origen">Mueve la velocidad y mira cuántos metros recorre el carro desde que pisas el freno hasta que para.</p>
+  <div class="fila"><label for="fv">Velocidad</label><b id="fvTexto"></b></div>
+  <input id="fv" type="range" min="10" max="120" step="1" value="60">
+  <label for="fa" style="display:block;margin-top:12px">Pavimento</label>
+  <select id="fa">
+    <option value="7">Seco (frena a 7 m/s²)</option>
+    <option value="4">Mojado (frena a 4 m/s²)</option>
+  </select>
+  <p class="metros" id="metros"></p>
+  <p id="frenado"></p>
+  <p class="nota" style="margin-top:10px">Valores aproximados. Falta sumar lo que avanzas mientras reaccionas.</p>
+</section>
 
 <script src="logica.js"></script>
 <script>
@@ -125,7 +185,8 @@ async function iniciar() {
   reloj = setInterval(refrescar, 1000);
   $("velocidad").textContent = $("acel").textContent = $("hz").textContent = "--";
   $("tiempo").textContent = "0:00";
-  $("vivo").hidden = false; $("resultado").hidden = true;
+  $("vivo").hidden = false;
+  $("resultado").hidden = $("calculadora").hidden = $("ayuda").hidden = true;
   $("boton").textContent = "Terminar viaje"; $("boton").className = "parar";
 }
 
@@ -136,26 +197,49 @@ function terminar() {
   bloqueo?.release(); bloqueo = null;
   clearInterval(reloj);
   $("vivo").hidden = true;
-  $("boton").textContent = "Iniciar viaje"; $("boton").className = "";
+  $("calculadora").hidden = $("ayuda").hidden = false;
+  $("boton").textContent = "Iniciar otro viaje"; $("boton").className = "";
   if (!muestras.length) return aviso("No se grabó nada: no llegaron datos de los sensores.");
   mostrar(analizar(muestras, velocidades));
 }
 
-function mostrar(r) {
-  $("puntaje").textContent = r.puntaje;
-  $("resumen").textContent = `Duración ${minutos(r.duracion)}. Movimientos bruscos: ${r.bruscos.length}. Giros: ${r.giros.length}.`;
-  const nombres = { frenada: "Frenada brusca", acelerada: "Acelerada brusca", curva: "Curva brusca", "sin clasificar": "Movimiento brusco" };
-  const filas = [
-    ...r.bruscos.map((b) => [b.inicio, nombres[b.tipo], `${b.pico.toFixed(1)} m/s²`]),
-    ...r.giros.map((g) => [g.inicio, g.angulo > 0 ? "Giro a la izquierda" : "Giro a la derecha", `${Math.abs(g.angulo).toFixed(0)}°`]),
-  ].sort((a, b) => a[0] - b[0]);
-  const cuerpo = $("tabla").tBodies[0];
-  cuerpo.replaceChildren(...filas.map(([t, ...resto]) => {
-    const tr = document.createElement("tr");
-    for (const texto of [minutos(t), ...resto]) tr.insertCell().textContent = texto;
-    return tr;
+function llenar(id, filas) {
+  $(id).replaceChildren(...filas.map(([t, nombre, medida]) => {
+    const li = document.createElement("li"), que = document.createElement("span"), cuando = document.createElement("span"), valor = document.createElement("b");
+    cuando.className = "nota";
+    cuando.textContent = minutos(t);
+    que.append(cuando, nombre);
+    valor.textContent = medida;
+    li.append(que, valor);
+    return li;
   }));
-  $("tabla").hidden = !filas.length;
+}
+
+function mostrar(r) {
+  // Cortes PROVISIONALES: se ajustan con los recorridos en carro.
+  const [clase, texto] = r.puntaje >= 80 ? ["", "Conducción pasiva"] : r.puntaje >= 50 ? ["medio", "Conducción normal"] : ["mal", "Conducción agresiva"];
+  $("nivel").className = "tarjeta " + clase;
+  $("puntaje").textContent = r.puntaje;
+  $("relleno").style.width = r.puntaje + "%";
+  $("veredicto").textContent = texto;
+  const maxima = Math.round(Math.max(0, ...velocidades.map((v) => v.v)) * 3.6);
+  $("resumen").textContent = `Duró ${minutos(r.duracion)}` + (velocidades.length ? `, velocidad máxima ${maxima} km/h.` : ", sin velocidad del GPS.");
+
+  const nombres = { frenada: "Frenada brusca", acelerada: "Acelerada brusca", curva: "Curva brusca", "sin clasificar": "Movimiento brusco" };
+  $("notaBruscos").textContent = r.bruscos.length
+    ? `Pasaron de ${LIMITES.acel} m/s². Entre más alto el número, más brusco.`
+    : "Nada. No hubo movimientos bruscos.";
+  llenar("bruscos", r.bruscos.map((b) => [b.inicio, nombres[b.tipo], `${b.pico.toFixed(1)} m/s²`]));
+  $("tituloGiros").textContent = `Giros: ${r.giros.length}`;
+  $("cajaGiros").hidden = !r.giros.length;
+  llenar("giros", r.giros.map((g) => [g.inicio, g.angulo > 0 ? "A la izquierda" : "A la derecha", `${Math.abs(g.angulo).toFixed(0)}°`]));
+
+  // La calculadora arranca con la velocidad maxima del viaje.
+  if (maxima >= 10) {
+    $("fv").value = maxima;
+    $("origen").textContent = `Tu velocidad máxima fue ${maxima} km/h. Mira cuántos metros recorre el carro desde que pisas el freno hasta que para.`;
+    calcularFrenado();
+  }
   $("resultado").hidden = false;
 }
 
@@ -175,9 +259,10 @@ function descargar() {
 
 function calcularFrenado() {
   const v = Number($("fv").value), a = Number($("fa").value);
-  if (!(v >= 0) || !(a > 0)) { $("frenado").textContent = "Revisa los valores."; return; }
-  const f = frenado(v, a);
-  $("frenado").textContent = `Se detiene en ${f.distancia.toFixed(1)} m y ${f.tiempo.toFixed(1)} s.`;
+  const f = frenado(v, a), doble = frenado(v * 2, a);
+  $("fvTexto").textContent = `${v} km/h`;
+  $("metros").textContent = `${f.distancia.toFixed(0)} metros`;
+  $("frenado").textContent = `Tarda ${f.tiempo.toFixed(1)} segundos en parar. Al doble de velocidad serían ${doble.distancia.toFixed(0)} metros, 4 veces la distancia.`;
 }
 
 $("boton").onclick = () => (grabando ? terminar() : iniciar());

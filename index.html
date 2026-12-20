@@ -31,6 +31,13 @@
   :focus-visible { outline: 3px solid var(--accion); outline-offset: 3px; }
   #aviso:not(:empty) { margin-top: 16px; padding: 12px 16px; border-radius: 12px; background: var(--medio); color: #0b0b0b; }
 
+  fieldset { border: 0; margin: 20px 0 0; padding: 4px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; border-radius: 16px; background: var(--linea); }
+  fieldset label { position: relative; display: grid; place-items: center; min-height: 48px; border-radius: 12px; font-weight: 650; cursor: pointer; }
+  fieldset input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+  fieldset label:has(:checked) { background: var(--tarjeta); color: var(--accion); }
+  fieldset label:has(:focus-visible) { outline: 3px solid var(--accion); }
+  .oculto { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
   .grande { text-align: center; }
   .grande b { display: block; font-size: 6rem; line-height: 1; letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
   .pareja { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
@@ -66,6 +73,13 @@
   <h1>Comportamiento de conducción</h1>
   <p class="nota" id="ayuda">Mide qué tan brusco fue el viaje con los sensores del celular. Déjalo fijo, con la pantalla encendida, y dale iniciar antes de arrancar.</p>
 </header>
+
+<fieldset id="vehiculos">
+  <legend class="oculto">¿En qué vas?</legend>
+  <label><input type="radio" name="vehiculo" value="carro" checked>Carro</label>
+  <label><input type="radio" name="vehiculo" value="moto">Moto</label>
+  <label><input type="radio" name="vehiculo" value="bici">Bici</label>
+</fieldset>
 
 <section id="vivo" hidden>
   <div class="tarjeta grande"><b id="velocidad">--</b><span class="nota">km/h</span></div>
@@ -103,13 +117,13 @@
 
 <section class="tarjeta" id="calculadora">
   <h2>¿Cuánto necesitas para frenar?</h2>
-  <p class="nota" id="origen">Mueve la velocidad y mira cuántos metros recorre el carro desde que pisas el freno hasta que para.</p>
+  <p class="nota" id="origen"></p>
   <div class="fila"><label for="fv">Velocidad</label><b id="fvTexto"></b></div>
   <input id="fv" type="range" min="10" max="120" step="1" value="60">
   <label for="fa" style="display:block;margin-top:12px">Pavimento</label>
   <select id="fa">
-    <option value="7">Seco (frena a 7 m/s²)</option>
-    <option value="4">Mojado (frena a 4 m/s²)</option>
+    <option value="seco"></option>
+    <option value="mojado"></option>
   </select>
   <p class="metros" id="metros"></p>
   <p id="frenado"></p>
@@ -121,6 +135,7 @@
 const $ = (id) => document.getElementById(id);
 let grabando = false, inicio = 0, muestras = [], velocidades = [], gps = null, bloqueo = null, reloj = null;
 let ultimasMuestras = 0;
+let vehiculo = "carro", vehiculoViaje = "carro"; // el elegido y el del ultimo viaje
 
 const aviso = (texto) => { $("aviso").textContent = texto; };
 const minutos = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
@@ -163,7 +178,7 @@ function refrescar() {
   const ultimas = muestras.slice(-60), arriba = direccionArriba(ultimas);
   const pico = Math.max(...ultimas.map((m, i) => horizontal(m.lineal, arriba[i])));
   $("acel").textContent = pico.toFixed(1);
-  $("cajaAcel").classList.toggle("brusco", pico > LIMITES.acel);
+  $("cajaAcel").classList.toggle("brusco", pico > VEHICULOS[vehiculoViaje].acel);
 }
 
 async function iniciar() {
@@ -175,6 +190,7 @@ async function iniciar() {
     if (permiso !== "granted") return aviso("Sin permiso de movimiento no se puede medir.");
   }
   muestras = []; velocidades = []; ultimasMuestras = 0;
+  vehiculoViaje = vehiculo;
   inicio = performance.now();
   grabando = true;
   window.addEventListener("devicemotion", alMover);
@@ -186,7 +202,7 @@ async function iniciar() {
   $("velocidad").textContent = $("acel").textContent = $("hz").textContent = "--";
   $("tiempo").textContent = "0:00";
   $("vivo").hidden = false;
-  $("resultado").hidden = $("calculadora").hidden = $("ayuda").hidden = true;
+  $("resultado").hidden = $("calculadora").hidden = $("ayuda").hidden = $("vehiculos").hidden = true;
   $("boton").textContent = "Terminar viaje"; $("boton").className = "parar";
 }
 
@@ -197,10 +213,10 @@ function terminar() {
   bloqueo?.release(); bloqueo = null;
   clearInterval(reloj);
   $("vivo").hidden = true;
-  $("calculadora").hidden = $("ayuda").hidden = false;
+  $("calculadora").hidden = $("ayuda").hidden = $("vehiculos").hidden = false;
   $("boton").textContent = "Iniciar otro viaje"; $("boton").className = "";
   if (!muestras.length) return aviso("No se grabó nada: no llegaron datos de los sensores.");
-  mostrar(analizar(muestras, velocidades));
+  mostrar(analizar(muestras, velocidades, { ...LIMITES, acel: VEHICULOS[vehiculoViaje].acel }));
 }
 
 function llenar(id, filas) {
@@ -227,7 +243,7 @@ function mostrar(r) {
 
   const nombres = { frenada: "Frenada brusca", acelerada: "Acelerada brusca", curva: "Curva brusca", "sin clasificar": "Movimiento brusco" };
   $("notaBruscos").textContent = r.bruscos.length
-    ? `Pasaron de ${LIMITES.acel} m/s². Entre más alto el número, más brusco.`
+    ? `Pasaron de ${VEHICULOS[vehiculoViaje].acel} m/s². Entre más alto el número, más brusco.`
     : "Nada. No hubo movimientos bruscos.";
   llenar("bruscos", r.bruscos.map((b) => [b.inicio, nombres[b.tipo], `${b.pico.toFixed(1)} m/s²`]));
   $("tituloGiros").textContent = `Giros: ${r.giros.length}`;
@@ -235,11 +251,7 @@ function mostrar(r) {
   llenar("giros", r.giros.map((g) => [g.inicio, g.angulo > 0 ? "A la izquierda" : "A la derecha", `${Math.abs(g.angulo).toFixed(0)}°`]));
 
   // La calculadora arranca con la velocidad maxima del viaje.
-  if (maxima >= 10) {
-    $("fv").value = maxima;
-    $("origen").textContent = `Tu velocidad máxima fue ${maxima} km/h. Mira cuántos metros recorre el carro desde que pisas el freno hasta que para.`;
-    calcularFrenado();
-  }
+  if (maxima >= VEHICULOS[vehiculoViaje].velMin) { $("fv").value = maxima; calcularFrenado(); }
   $("resultado").hidden = false;
 }
 
@@ -252,13 +264,23 @@ function descargar() {
   }
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([lineas.join("\n")], { type: "text/csv" }));
-  a.download = `viaje_${new Date().toISOString().slice(0, 16).replace(/[T:]/g, "-")}.csv`;
+  a.download = `viaje_${vehiculoViaje}_${new Date().toISOString().slice(0, 16).replace(/[T:]/g, "-")}.csv`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
+function elegirVehiculo(cual) {
+  vehiculo = cual;
+  const d = VEHICULOS[cual];
+  $("fv").min = d.velMin; $("fv").max = d.velMax; $("fv").value = d.vel;
+  $("fa").options[0].textContent = `Seco (frena a ${d.seco} m/s²)`;
+  $("fa").options[1].textContent = `Mojado (frena a ${d.mojado} m/s²)`;
+  $("origen").textContent = `Mueve la velocidad y mira cuántos metros recorre ${d.nombre} desde que frenas hasta que para.`;
+  calcularFrenado();
+}
+
 function calcularFrenado() {
-  const v = Number($("fv").value), a = Number($("fa").value);
+  const v = Number($("fv").value), a = VEHICULOS[vehiculo][$("fa").value];
   const f = frenado(v, a), doble = frenado(v * 2, a);
   $("fvTexto").textContent = `${v} km/h`;
   $("metros").textContent = `${f.distancia.toFixed(0)} metros`;
@@ -272,7 +294,9 @@ $("fv").oninput = $("fa").oninput = calcularFrenado;
 document.addEventListener("visibilitychange", () => {
   if (grabando && document.visibilityState === "visible") pantallaEncendida();
 });
-calcularFrenado();
+$("vehiculos").onchange = (e) => elegirVehiculo(e.target.value);
+// El navegador puede recordar la opcion al recargar: se toma la que este marcada.
+elegirVehiculo(document.querySelector("[name=vehiculo]:checked").value);
 </script>
 </body>
 </html>

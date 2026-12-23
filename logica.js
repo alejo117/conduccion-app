@@ -7,8 +7,10 @@ const LIMITES = {
   anguloCurva: 8,   // grados que debe girar en un movimiento brusco para ser curva
   duracionMin: 0.1, // s, un pico mas corto que esto se toma como ruido
   separacion: 0.5,  // s, picos mas cercanos que esto son un solo evento
+  hueco: 1,         // s sin lecturas, desde aqui se toma como datos perdidos
+  velMovimiento: 3 / 3.6, // m/s, por debajo se toma como quieto (ruido del GPS)
   puntosPorEvento: 5,
-  minutosBase: 10,  // los puntos se restan por cada 10 minutos de viaje
+  minutosBase: 10,  // los puntos se restan por cada 10 minutos en movimiento
 };
 
 // Lo que cambia segun el vehiculo. Tambien PROVISIONAL.
@@ -70,11 +72,17 @@ function velocidadEn(velocidades, t) {
 
 // muestras: [{t (s), lineal: [x,y,z], total: [x,y,z], giro: [x,y,z] (rad/s)}]
 // velocidades: [{t (s), v (m/s)}] del GPS
-function analizar(muestras, velocidades = [], lim = LIMITES) {
+// fin: instante en que se termino el viaje, por si los ultimos segundos se perdieron
+function analizar(muestras, velocidades = [], lim = LIMITES, fin = 0) {
   const arriba = direccionArriba(muestras);
   const h = muestras.map((m, i) => horizontal(m.lineal, arriba[i]));
   const w = muestras.map((m, i) => punto(m.giro, arriba[i]));
   const t = (i) => muestras[i].t;
+  // Tiempo desde la lectura anterior. Un hueco sin datos no se integra.
+  const paso = (i) => {
+    const dt = i > 0 ? t(i) - t(i - 1) : 0;
+    return dt > lim.hueco ? 0 : dt;
+  };
 
   const bruscos = agrupar(muestras, (i) => h[i] > lim.acel, lim.separacion)
     .filter(([a, b]) => t(b) - t(a) >= lim.duracionMin)
@@ -82,7 +90,7 @@ function analizar(muestras, velocidades = [], lim = LIMITES) {
       let pico = 0, angulo = 0;
       for (let i = a; i <= b; i++) {
         pico = Math.max(pico, h[i]);
-        if (i > 0) angulo += w[i] * (t(i) - t(i - 1)) * 180 / Math.PI;
+        angulo += w[i] * paso(i) * 180 / Math.PI;
       }
       // El sensor no sabe donde es "adelante": se distingue con giro y GPS.
       let tipo = "sin clasificar";
@@ -98,17 +106,28 @@ function analizar(muestras, velocidades = [], lim = LIMITES) {
   for (const s of [1, -1]) {
     for (const [a, b] of agrupar(muestras, (i) => s * w[i] > lim.giro, lim.separacion)) {
       let angulo = 0;
-      for (let i = a; i <= b; i++) if (i > 0) angulo += w[i] * (t(i) - t(i - 1));
+      for (let i = a; i <= b; i++) angulo += w[i] * paso(i);
       angulo *= 180 / Math.PI;
       if (s * angulo >= lim.anguloMin) giros.push({ inicio: t(a), fin: t(b), angulo });
     }
   }
   giros.sort((x, y) => x.inicio - y.inicio);
 
-  const duracion = muestras.length ? t(muestras.length - 1) - t(0) : 0;
-  const factor = lim.minutosBase / Math.max(duracion / 60, lim.minutosBase);
+  const ultima = muestras.length ? t(muestras.length - 1) : 0;
+  const final = fin - ultima > lim.hueco ? fin : ultima;
+  const duracion = muestras.length ? final - t(0) : 0;
+  // Grabado: con lecturas. Movimiento: grabado y con el vehiculo andando.
+  let grabado = 0, movimiento = 0, k = -1;
+  muestras.forEach((m, i) => {
+    while (k + 1 < velocidades.length && velocidades[k + 1].t <= m.t) k++;
+    grabado += paso(i);
+    if (k >= 0 && velocidades[k].v >= lim.velMovimiento) movimiento += paso(i);
+  });
+  if (!velocidades.length) movimiento = grabado; // sin GPS no se sabe si estuvo quieto
+  const perdido = duracion - grabado;
+  const factor = lim.minutosBase / Math.max(movimiento / 60, lim.minutosBase);
   const puntaje = Math.max(0, Math.round(100 - lim.puntosPorEvento * bruscos.length * factor));
-  return { duracion, bruscos, giros, puntaje };
+  return { duracion, perdido, movimiento, bruscos, giros, puntaje };
 }
 
 // MRUA hasta detenerse: t = v/a, d = v^2/(2a)

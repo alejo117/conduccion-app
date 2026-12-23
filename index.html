@@ -77,12 +77,13 @@
   input[type=range] { width: 100%; height: 40px; margin: 0; accent-color: var(--accion); }
   select { font: inherit; width: 100%; min-height: 48px; padding: 0 12px; margin-top: 6px; border: 1.5px solid var(--linea); border-radius: 12px; background: var(--tarjeta); color: inherit; }
   .metros { font-size: 2.6rem; font-weight: 700; letter-spacing: -.03em; line-height: 1.1; margin-top: 20px; }
+  .perdida { margin-top: 12px; padding: 10px 12px; border-left: 4px solid var(--medio); }
 </style>
 </head>
 <body>
 <header>
   <h1>Comportamiento de conducción</h1>
-  <p class="nota" id="ayuda">Mide qué tan brusco fue el viaje con los sensores del celular. Déjalo fijo, con la pantalla encendida, y dale iniciar antes de arrancar.</p>
+  <p class="nota" id="ayuda">Mide qué tan brusco fue el viaje con los sensores del celular. Déjalo fijo, con la pantalla encendida, y dale iniciar antes de arrancar. No cambies a otra app durante el viaje: se pierden datos.</p>
 </header>
 
 <fieldset id="vehiculos">
@@ -120,6 +121,7 @@
     <div class="barra" aria-hidden="true"><i id="relleno"></i></div>
     <p class="veredicto" id="veredicto"></p>
     <p class="nota" id="resumen" style="margin-top:8px"></p>
+    <p class="perdida" id="perdida" hidden></p>
   </div>
   <div class="tarjeta">
     <h2>Lo que te bajó puntos</h2>
@@ -154,7 +156,7 @@
 <script>
 const $ = (id) => document.getElementById(id);
 let grabando = false, inicio = 0, muestras = [], velocidades = [], gps = null, bloqueo = null, reloj = null;
-let ultimasMuestras = 0;
+let ultimasMuestras = 0, perdido = 0;
 let vehiculo = "carro", vehiculoViaje = "carro"; // el elegido y el del ultimo viaje
 
 const aviso = (texto) => { $("aviso").textContent = texto; };
@@ -164,10 +166,16 @@ const eje = (o) => [o.x, o.y, o.z];
 function alMover(e) {
   const a = e.acceleration, g = e.accelerationIncludingGravity, r = e.rotationRate;
   if (!a || !g || !r || a.x === null || g.x === null || r.alpha === null) return;
-  const rad = Math.PI / 180;
+  const rad = Math.PI / 180, t = (performance.now() - inicio) / 1000;
+  // Al cambiar de app o bloquear el celular el navegador deja de mandar lecturas.
+  const salto = t - (muestras.length ? muestras[muestras.length - 1].t : t);
+  if (salto > LIMITES.hueco) {
+    perdido += salto;
+    aviso(`Se han perdido ${minutos(perdido)} de datos. Deja esta página siempre en pantalla.`);
+  }
   // En los navegadores alpha, beta y gamma de rotationRate son los ejes x, y, z.
   muestras.push({
-    t: (performance.now() - inicio) / 1000,
+    t,
     lineal: eje(a), total: eje(g),
     giro: [r.alpha * rad, r.beta * rad, r.gamma * rad],
   });
@@ -232,7 +240,7 @@ async function iniciar() {
     const permiso = await DeviceMotionEvent.requestPermission().catch(() => "denied");
     if (permiso !== "granted") return aviso("Sin permiso de movimiento no se puede medir.");
   }
-  muestras = []; velocidades = []; ultimasMuestras = 0;
+  muestras = []; velocidades = []; ultimasMuestras = perdido = 0;
   vehiculoViaje = vehiculo;
   dibujarTablero();
   mostrarVelocidad(0);
@@ -253,6 +261,8 @@ async function iniciar() {
 }
 
 function terminar() {
+  const fin = (performance.now() - inicio) / 1000;
+  aviso("");
   grabando = false;
   window.removeEventListener("devicemotion", alMover);
   if (gps != null) navigator.geolocation.clearWatch(gps);
@@ -262,7 +272,7 @@ function terminar() {
   $("calculadora").hidden = $("ayuda").hidden = $("vehiculos").hidden = $("opcionAguja").hidden = false;
   $("boton").textContent = "Iniciar otro viaje"; $("boton").className = "";
   if (!muestras.length) return aviso("No se grabó nada: no llegaron datos de los sensores.");
-  mostrar(analizar(muestras, velocidades, { ...LIMITES, acel: VEHICULOS[vehiculoViaje].acel }));
+  mostrar(analizar(muestras, velocidades, { ...LIMITES, acel: VEHICULOS[vehiculoViaje].acel }, fin));
 }
 
 function llenar(id, filas) {
@@ -287,6 +297,10 @@ function mostrar(r) {
   const maxima = Math.round(Math.max(0, ...velocidades.map((v) => v.v)) * 3.6);
   $("resumen").textContent = `Duró ${minutos(r.duracion)}` + (velocidades.length ? `, velocidad máxima ${maxima} km/h.` : ", sin velocidad del GPS.");
 
+  if (velocidades.length) $("resumen").textContent += ` En movimiento: ${minutos(r.movimiento)}.`;
+  $("perdida").hidden = r.perdido < 1;
+  $("perdida").textContent = `Se perdieron ${minutos(r.perdido)} de datos porque la app no estaba en pantalla. El puntaje no incluye lo que pasó en ese tiempo.`;
+
   const nombres = { frenada: "Frenada brusca", acelerada: "Acelerada brusca", curva: "Curva brusca", "sin clasificar": "Movimiento brusco" };
   $("notaBruscos").textContent = r.bruscos.length
     ? `Pasaron de ${VEHICULOS[vehiculoViaje].acel} m/s². Entre más alto el número, más brusco.`
@@ -310,7 +324,8 @@ function descargar() {
   }
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([lineas.join("\n")], { type: "text/csv" }));
-  a.download = `viaje_${vehiculoViaje}_${new Date().toISOString().slice(0, 16).replace(/[T:]/g, "-")}.csv`;
+  const ahora = new Date(); // hora local, no la de Londres
+  a.download = `viaje_${vehiculoViaje}_${new Date(ahora - ahora.getTimezoneOffset() * 60000).toISOString().slice(0, 16).replace(/[T:]/g, "-")}.csv`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }

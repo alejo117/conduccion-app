@@ -78,6 +78,23 @@
   select { font: inherit; width: 100%; min-height: 48px; padding: 0 12px; margin-top: 6px; border: 1.5px solid var(--linea); border-radius: 12px; background: var(--tarjeta); color: inherit; }
   .metros { font-size: 2.6rem; font-weight: 700; letter-spacing: -.03em; line-height: 1.1; margin-top: 20px; }
   .perdida { margin-top: 12px; padding: 10px 12px; border-left: 4px solid var(--medio); }
+
+  /* Celular acostado durante el viaje: velocimetro a la izquierda, tiempo y boton al lado, sin bajar la pagina. */
+  @media (orientation: landscape) and (max-height: 500px) {
+    .viajando { --alto: calc(100dvh - 48px); display: grid; grid-template: 1fr auto auto auto / 1.2fr 1fr; gap: 8px 12px; max-width: 900px; min-height: 100dvh; padding: 8px 16px; }
+    .viajando header { display: none; }
+    .viajando #vivo { display: contents; }
+    .viajando .grande { grid-area: 1 / 1 / -1 / 2; align-self: start; height: calc(100dvh - 16px); margin: 0; padding: 12px; align-content: center; }
+    .viajando #tablero { width: auto; max-width: 100%; height: var(--alto); }
+    .viajando #tablero:not([hidden]) + b { font-size: calc(var(--alto) * .2); margin-top: calc(var(--alto) * -.295); }
+    .viajando .pareja { grid-template-columns: 1fr; gap: 8px; margin: 0; }
+    .viajando .pareja .tarjeta { padding: 8px 16px; align-content: center; }
+    .viajando .pareja .nota { line-height: 1.2; }
+    .viajando #tiempo { font-size: 3rem; line-height: 1; }
+    .viajando #vivo > .nota { margin: 0 !important; }
+    .viajando #boton { min-height: 48px; margin: 0; }
+    .viajando #aviso:not(:empty) { margin: 0; padding: 6px 12px; font-size: .85rem; line-height: 1.25; }
+  }
 </style>
 </head>
 <body>
@@ -260,6 +277,8 @@ async function iniciar() {
   $("tiempo").textContent = "0:00";
   $("vivo").hidden = false;
   $("resultado").hidden = $("calculadora").hidden = $("ayuda").hidden = $("vehiculos").hidden = $("opcionAguja").hidden = true;
+  document.body.classList.add("viajando");
+  window.scrollTo(0, 0);
   $("boton").textContent = "Terminar viaje"; $("boton").className = "parar";
 }
 
@@ -272,6 +291,7 @@ function terminar() {
   bloqueo?.release(); bloqueo = null;
   clearInterval(reloj);
   $("vivo").hidden = true;
+  document.body.classList.remove("viajando");
   $("calculadora").hidden = $("ayuda").hidden = $("vehiculos").hidden = $("opcionAguja").hidden = false;
   $("boton").textContent = "Iniciar otro viaje"; $("boton").className = "";
   if (!muestras.length) return aviso("No se grabó nada: no llegaron datos de los sensores.");

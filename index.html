@@ -152,7 +152,7 @@
   <p class="nota" style="margin-top:10px">Valores aproximados. Falta sumar lo que avanzas mientras reaccionas.</p>
 </section>
 
-<script src="logica.js"></script>
+<script src="logica.js?v=3"></script>
 <script>
 const $ = (id) => document.getElementById(id);
 let grabando = false, inicio = 0, muestras = [], velocidades = [], gps = null, bloqueo = null, reloj = null;
@@ -225,9 +225,12 @@ function refrescar() {
     if (s > 2) aviso("No llegan datos de los sensores. Abre la página en Chrome, en un celular con giroscopio y con enlace https.");
     return;
   }
-  // Lo mas fuerte del ultimo segundo
-  const ultimas = muestras.slice(-60), arriba = direccionArriba(ultimas);
-  const pico = Math.max(...ultimas.map((m, i) => horizontal(m.lineal, arriba[i])));
+  // Lo mas fuerte del ultimo segundo, con el mismo suavizado del resultado.
+  // Se omiten los bordes, donde la ventana queda a medias y se cuela la vibracion.
+  const ultimas = muestras.slice(-90), arriba = direccionArriba(ultimas), suave = suavizar(ultimas);
+  const medio = LIMITES.suavizado / 2, desde = ultimas[0].t + medio, hasta = ultimas[ultimas.length - 1].t - medio;
+  const pico = Math.max(0, ...suave.map((lineal, i) =>
+    ultimas[i].t >= desde && ultimas[i].t <= hasta ? horizontal(lineal, arriba[i]) : 0));
   $("acel").textContent = pico.toFixed(1);
   $("cajaAcel").classList.toggle("brusco", pico > VEHICULOS[vehiculoViaje].acel);
 }

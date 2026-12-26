@@ -6,7 +6,10 @@ const LIMITES = {
   anguloMin: 30,    // grados, giro minimo para contarlo
   anguloCurva: 8,   // grados que debe girar en un movimiento brusco para ser curva
   duracionMin: 0.1, // s, un pico mas corto que esto se toma como ruido
-  separacion: 0.5,  // s, picos mas cercanos que esto son un solo evento
+  separacion: 0.5,  // s, giros mas cercanos que esto son uno solo
+  suavizado: 0.5,   // s, se promedia la aceleracion para quitar la vibracion de la via
+  separacionBrusco: 1.5, // s, movimientos bruscos mas cercanos que esto son uno solo
+  margenCurva: 0.5, // s antes y despues del movimiento en que tambien se mide el giro
   hueco: 1,         // s sin lecturas, desde aqui se toma como datos perdidos
   velMovimiento: 3 / 3.6, // m/s, por debajo se toma como quieto (ruido del GPS)
   puntosPorEvento: 5,
@@ -30,6 +33,23 @@ const norma = (a) => Math.sqrt(punto(a, a));
 function horizontal(lineal, arriba) {
   const v = punto(lineal, arriba);
   return norma(lineal.map((c, i) => c - v * arriba[i]));
+}
+
+// Aceleracion lineal promediada en una ventana de tiempo centrada en cada muestra.
+// Una maniobra empuja hacia el mismo lado y se conserva; la vibracion va y viene,
+// y se cancela. La ventana no cruza los huecos sin datos.
+function suavizar(muestras, lim = LIMITES) {
+  const n = muestras.length, medio = lim.suavizado / 2;
+  const suma = [[0, 0, 0]];
+  for (const m of muestras) suma.push(suma[suma.length - 1].map((c, i) => c + m.lineal[i]));
+  let a = 0, b = 0;
+  return muestras.map((m, i) => {
+    if (i > 0 && m.t - muestras[i - 1].t > lim.hueco) a = i;
+    while (m.t - muestras[a].t > medio) a++;
+    b = Math.max(b, i + 1);
+    while (b < n && muestras[b].t - m.t <= medio && muestras[b].t - muestras[b - 1].t <= lim.hueco) b++;
+    return suma[b].map((c, k) => (c - suma[a][k]) / (b - a));
+  });
 }
 
 // Direccion "arriba" en cada muestra: gravedad = total - lineal, promediada.
@@ -75,7 +95,8 @@ function velocidadEn(velocidades, t) {
 // fin: instante en que se termino el viaje, por si los ultimos segundos se perdieron
 function analizar(muestras, velocidades = [], lim = LIMITES, fin = 0) {
   const arriba = direccionArriba(muestras);
-  const h = muestras.map((m, i) => horizontal(m.lineal, arriba[i]));
+  const suave = suavizar(muestras, lim);
+  const h = suave.map((lineal, i) => horizontal(lineal, arriba[i]));
   const w = muestras.map((m, i) => punto(m.giro, arriba[i]));
   const t = (i) => muestras[i].t;
   // Tiempo desde la lectura anterior. Un hueco sin datos no se integra.
@@ -84,14 +105,15 @@ function analizar(muestras, velocidades = [], lim = LIMITES, fin = 0) {
     return dt > lim.hueco ? 0 : dt;
   };
 
-  const bruscos = agrupar(muestras, (i) => h[i] > lim.acel, lim.separacion)
+  const bruscos = agrupar(muestras, (i) => h[i] > lim.acel, lim.separacionBrusco)
     .filter(([a, b]) => t(b) - t(a) >= lim.duracionMin)
     .map(([a, b]) => {
       let pico = 0, angulo = 0;
-      for (let i = a; i <= b; i++) {
-        pico = Math.max(pico, h[i]);
-        angulo += w[i] * paso(i) * 180 / Math.PI;
-      }
+      for (let i = a; i <= b; i++) pico = Math.max(pico, h[i]);
+      let c = a, d = b;
+      while (c > 0 && t(a) - t(c - 1) <= lim.margenCurva) c--;
+      while (d < muestras.length - 1 && t(d + 1) - t(b) <= lim.margenCurva) d++;
+      for (let i = c; i <= d; i++) angulo += w[i] * paso(i) * 180 / Math.PI;
       // El sensor no sabe donde es "adelante": se distingue con giro y GPS.
       let tipo = "sin clasificar";
       const antes = velocidadEn(velocidades, t(a) - 1);

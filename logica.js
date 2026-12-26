@@ -1,7 +1,8 @@
 // Misma logica de analizar.py, para poder comparar la app con phyphox.
 // Valores PROVISIONALES: hay que justificarlos con fuentes y con las pruebas.
 const LIMITES = {
-  acel: 3.0,        // m/s^2, desde aqui el movimiento cuenta como brusco
+  acel: 3.0,        // m/s^2, desde aqui la maniobra es dura: se muestra, pero no baja puntos
+  brusco: 4.0,      // m/s^2, desde aqui es brusca y baja puntos
   giro: 0.2,        // rad/s, desde aqui se considera que esta girando
   anguloMin: 30,    // grados, giro minimo para contarlo
   anguloCurva: 8,   // grados que debe girar en un movimiento brusco para ser curva
@@ -12,18 +13,19 @@ const LIMITES = {
   margenCurva: 0.5, // s antes y despues del movimiento en que tambien se mide el giro
   hueco: 1,         // s sin lecturas, desde aqui se toma como datos perdidos
   velMovimiento: 3 / 3.6, // m/s, por debajo se toma como quieto (ruido del GPS)
+  margenQuieto: 2,  // s antes y despues de la maniobra en que se mira si el vehiculo andaba
   puntosPorEvento: 5,
   minutosBase: 10,  // los puntos se restan por cada 10 minutos en movimiento
 };
 
 // Lo que cambia segun el vehiculo. Tambien PROVISIONAL.
-// acel: limite de movimiento brusco; seco y mojado: desaceleracion al frenar (m/s^2);
+// acel y brusco: limites de maniobra dura y brusca (iguales = solo hay bruscas); seco y mojado: desaceleracion al frenar (m/s^2);
 // velMin, vel y velMax: rango de la calculadora de frenado (km/h);
 // tope y paso: escala del velocimetro (km/h).
 const VEHICULOS = {
-  carro: { nombre: "el carro", acel: 3.0, seco: 7, mojado: 4, velMin: 10, vel: 60, velMax: 120, tope: 160, paso: 20 },
-  moto: { nombre: "la moto", acel: 3.0, seco: 6, mojado: 3.5, velMin: 10, vel: 60, velMax: 120, tope: 140, paso: 20 },
-  bici: { nombre: "la bici", acel: 2.5, seco: 4, mojado: 2, velMin: 5, vel: 20, velMax: 50, tope: 60, paso: 10 },
+  carro: { nombre: "el carro", acel: 3.0, brusco: 4.0, seco: 7, mojado: 4, velMin: 10, vel: 60, velMax: 120, tope: 160, paso: 20 },
+  moto: { nombre: "la moto", acel: 3.0, brusco: 3.0, seco: 6, mojado: 3.5, velMin: 10, vel: 60, velMax: 120, tope: 140, paso: 20 },
+  bici: { nombre: "la bici", acel: 2.5, brusco: 2.5, seco: 4, mojado: 2, velMin: 5, vel: 20, velMax: 50, tope: 60, paso: 10 },
 };
 
 const punto = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -90,6 +92,18 @@ function velocidadEn(velocidades, t) {
   return mejor && mejor.v;
 }
 
+// Si el vehiculo andaba durante la maniobra: mira la ultima velocidad conocida
+// antes de ella y las lecturas cercanas. Sin GPS no se sabe, y se toma que si.
+function andaba(velocidades, inicio, fin, lim) {
+  if (!velocidades.length) return true;
+  let previa = 0, mayor = 0;
+  for (const { t, v } of velocidades) {
+    if (t < inicio - lim.margenQuieto) previa = v;
+    else if (t <= fin + lim.margenQuieto) mayor = Math.max(mayor, v);
+  }
+  return Math.max(previa, mayor) >= lim.velMovimiento;
+}
+
 // muestras: [{t (s), lineal: [x,y,z], total: [x,y,z], giro: [x,y,z] (rad/s)}]
 // velocidades: [{t (s), v (m/s)}] del GPS
 // fin: instante en que se termino el viaje, por si los ultimos segundos se perdieron
@@ -105,8 +119,8 @@ function analizar(muestras, velocidades = [], lim = LIMITES, fin = 0) {
     return dt > lim.hueco ? 0 : dt;
   };
 
-  const bruscos = agrupar(muestras, (i) => h[i] > lim.acel, lim.separacionBrusco)
-    .filter(([a, b]) => t(b) - t(a) >= lim.duracionMin)
+  const maniobras = agrupar(muestras, (i) => h[i] > lim.acel, lim.separacionBrusco)
+    .filter(([a, b]) => t(b) - t(a) >= lim.duracionMin && andaba(velocidades, t(a), t(b), lim))
     .map(([a, b]) => {
       let pico = 0, angulo = 0;
       for (let i = a; i <= b; i++) pico = Math.max(pico, h[i]);
@@ -123,6 +137,8 @@ function analizar(muestras, velocidades = [], lim = LIMITES, fin = 0) {
         tipo = despues < antes ? "frenada" : "acelerada";
       return { inicio: t(a), fin: t(b), pico, tipo };
     });
+  const bruscos = maniobras.filter((m) => m.pico > lim.brusco);
+  const duras = maniobras.filter((m) => m.pico <= lim.brusco);
 
   const giros = [];
   for (const s of [1, -1]) {
@@ -149,7 +165,7 @@ function analizar(muestras, velocidades = [], lim = LIMITES, fin = 0) {
   const perdido = duracion - grabado;
   const factor = lim.minutosBase / Math.max(movimiento / 60, lim.minutosBase);
   const puntaje = Math.max(0, Math.round(100 - lim.puntosPorEvento * bruscos.length * factor));
-  return { duracion, perdido, movimiento, bruscos, giros, puntaje };
+  return { duracion, perdido, movimiento, bruscos, duras, giros, puntaje };
 }
 
 // MRUA hasta detenerse: t = v/a, d = v^2/(2a)

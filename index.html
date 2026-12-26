@@ -56,6 +56,8 @@
   .pareja b { display: block; font-size: 1.8rem; line-height: 1.2; font-variant-numeric: tabular-nums; }
   .brusco { background: #c32f30; color: #fff; }
   .brusco .nota { color: #fff; }
+  .duro { background: var(--medio); color: #0b0b0b; }
+  .duro .nota { color: #0b0b0b; }
 
   #nivel { --nivel: var(--bien); }
   #nivel.medio { --nivel: var(--medio); }
@@ -145,6 +147,11 @@
     <p class="nota" id="notaBruscos"></p>
     <ul id="bruscos" style="margin-top:12px"></ul>
   </div>
+  <div class="tarjeta" id="cajaDuras">
+    <h2>Maniobras duras</h2>
+    <p class="nota" id="notaDuras"></p>
+    <ul id="duras" style="margin-top:12px"></ul>
+  </div>
   <details class="tarjeta" id="cajaGiros">
     <summary id="tituloGiros"></summary>
     <p class="nota">Girar no baja puntos. Solo cuenta si la curva fue brusca.</p>
@@ -169,7 +176,7 @@
   <p class="nota" style="margin-top:10px">Valores aproximados. Falta sumar lo que avanzas mientras reaccionas.</p>
 </section>
 
-<script src="logica.js?v=3"></script>
+<script src="logica.js?v=4"></script>
 <script>
 const $ = (id) => document.getElementById(id);
 let grabando = false, inicio = 0, muestras = [], velocidades = [], gps = null, bloqueo = null, reloj = null;
@@ -249,7 +256,9 @@ function refrescar() {
   const pico = Math.max(0, ...suave.map((lineal, i) =>
     ultimas[i].t >= desde && ultimas[i].t <= hasta ? horizontal(lineal, arriba[i]) : 0));
   $("acel").textContent = pico.toFixed(1);
-  $("cajaAcel").classList.toggle("brusco", pico > VEHICULOS[vehiculoViaje].acel);
+  const { acel, brusco } = VEHICULOS[vehiculoViaje];
+  $("cajaAcel").classList.toggle("brusco", pico > brusco);
+  $("cajaAcel").classList.toggle("duro", pico > acel && pico <= brusco);
 }
 
 async function iniciar() {
@@ -295,7 +304,7 @@ function terminar() {
   $("calculadora").hidden = $("ayuda").hidden = $("vehiculos").hidden = $("opcionAguja").hidden = false;
   $("boton").textContent = "Iniciar otro viaje"; $("boton").className = "";
   if (!muestras.length) return aviso("No se grabó nada: no llegaron datos de los sensores.");
-  mostrar(analizar(muestras, velocidades, { ...LIMITES, acel: VEHICULOS[vehiculoViaje].acel }, fin));
+  mostrar(analizar(muestras, velocidades, { ...LIMITES, acel: VEHICULOS[vehiculoViaje].acel, brusco: VEHICULOS[vehiculoViaje].brusco }, fin));
 }
 
 function llenar(id, filas) {
@@ -324,11 +333,16 @@ function mostrar(r) {
   $("perdida").hidden = r.perdido < 1;
   $("perdida").textContent = `Se perdieron ${minutos(r.perdido)} de datos porque la app no estaba en pantalla. El puntaje no incluye lo que pasó en ese tiempo.`;
 
-  const nombres = { frenada: "Frenada brusca", acelerada: "Acelerada brusca", curva: "Curva brusca", "sin clasificar": "Movimiento brusco" };
+  const { acel, brusco } = VEHICULOS[vehiculoViaje];
+  const nombres = { frenada: "Frenada", acelerada: "Acelerada", curva: "Curva", "sin clasificar": "Movimiento" };
+  const fila = (m) => [m.inicio, nombres[m.tipo], `${m.pico.toFixed(1)} m/s²`];
   $("notaBruscos").textContent = r.bruscos.length
-    ? `Pasaron de ${VEHICULOS[vehiculoViaje].acel} m/s². Entre más alto el número, más brusco.`
-    : "Nada. No hubo movimientos bruscos.";
-  llenar("bruscos", r.bruscos.map((b) => [b.inicio, nombres[b.tipo], `${b.pico.toFixed(1)} m/s²`]));
+    ? `Maniobras bruscas: pasaron de ${brusco} m/s². Entre más alto el número, más brusca.`
+    : "Nada. No hubo maniobras bruscas.";
+  llenar("bruscos", r.bruscos.map(fila));
+  $("cajaDuras").hidden = !r.duras.length;
+  $("notaDuras").textContent = `Entre ${acel} y ${brusco} m/s². Fueron fuertes, pero no bajan puntos.`;
+  llenar("duras", r.duras.map(fila));
   $("tituloGiros").textContent = `Giros: ${r.giros.length}`;
   $("cajaGiros").hidden = !r.giros.length;
   llenar("giros", r.giros.map((g) => [g.inicio, g.angulo > 0 ? "A la izquierda" : "A la derecha", `${Math.abs(g.angulo).toFixed(0)}°`]));

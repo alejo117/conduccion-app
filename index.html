@@ -112,6 +112,10 @@
   <label><input type="radio" name="vehiculo" value="bici">Bici</label>
 </fieldset>
 <label class="opcion" id="opcionAguja">Velocímetro con aguja<input type="checkbox" id="conAguja" checked></label>
+<div id="opcionVoz">
+  <label class="opcion">Grabar voz durante el viaje<input type="checkbox" id="conVoz" autocomplete="off"></label>
+  <p class="nota" style="padding:0 4px">Para ir diciendo las maniobras. El audio se queda en tu celular. Avísales a los que van contigo.</p>
+</div>
 
 <section id="vivo" hidden>
   <div class="tarjeta grande">
@@ -127,7 +131,7 @@
     <div class="tarjeta"><span class="nota">Tiempo</span><b id="tiempo">0:00</b></div>
     <div class="tarjeta" id="cajaAcel"><span class="nota">Aceleración, m/s²</span><b id="acel">--</b></div>
   </div>
-  <p class="nota" style="margin-top:12px"><span id="hz">--</span> lecturas por segundo</p>
+  <p class="nota" style="margin-top:12px"><span id="hz">--</span> lecturas por segundo<span id="grabandoVoz" hidden> · Grabando voz</span></p>
 </section>
 
 <button id="boton">Iniciar viaje</button>
@@ -159,6 +163,7 @@
   </details>
   <button class="suave" id="descargar">Descargar datos (CSV)</button>
   <p class="nota" style="margin-top:8px">Lleva sensores y velocidad, sin tu ubicación.</p>
+  <button class="suave" id="descargarVoz" hidden>Descargar audio de voz</button>
 </section>
 
 <section class="tarjeta" id="calculadora">
@@ -181,6 +186,7 @@
 const $ = (id) => document.getElementById(id);
 let grabando = false, inicio = 0, muestras = [], velocidades = [], gps = null, bloqueo = null, reloj = null;
 let ultimasMuestras = 0, perdido = 0;
+let grabadora = null, voz = null, nombreViaje = ""; // voz: el audio del ultimo viaje
 let vehiculo = "carro", vehiculoViaje = "carro"; // el elegido y el del ultimo viaje
 
 const aviso = (texto) => { $("aviso").textContent = texto; };
@@ -261,6 +267,24 @@ function refrescar() {
   $("cajaAcel").classList.toggle("duro", pico > acel && pico <= brusco);
 }
 
+// El audio arranca con el reloj del viaje: el minuto 5:20 del audio es el 5:20 del viaje.
+function grabarVoz(microfono) {
+  const partes = [], esta = new MediaRecorder(microfono, { audioBitsPerSecond: 32000 });
+  grabadora = esta;
+  esta.ondataavailable = (e) => { if (e.data.size) partes.push(e.data); };
+  esta.onstop = () => {
+    microfono.getTracks().forEach((pista) => pista.stop());
+    $("grabandoVoz").hidden = true;
+    if (grabadora !== esta) return; // ya empezo otro viaje
+    if (grabando) aviso("Se cortó la grabación de voz. El viaje sigue midiendo.");
+    if (!partes.length) return;
+    voz = new Blob(partes, { type: esta.mimeType });
+    $("descargarVoz").hidden = false;
+  };
+  esta.start(5000); // guarda por partes de 5 segundos
+  $("grabandoVoz").hidden = false;
+}
+
 async function iniciar() {
   aviso("");
   if (!window.isSecureContext) return aviso("Los sensores solo funcionan con un enlace https.");
@@ -269,13 +293,22 @@ async function iniciar() {
     const permiso = await DeviceMotionEvent.requestPermission().catch(() => "denied");
     if (permiso !== "granted") return aviso("Sin permiso de movimiento no se puede medir.");
   }
+  let microfono = null;
+  if ($("conVoz").checked) {
+    if (!navigator.mediaDevices || typeof MediaRecorder === "undefined") return aviso("Este navegador no puede grabar voz. Quita esa opción para iniciar.");
+    microfono = await navigator.mediaDevices.getUserMedia({ audio: true }).catch(() => null);
+    if (!microfono) return aviso("Sin permiso del micrófono no se puede grabar voz. Dale permiso o quita esa opción para iniciar.");
+  }
   muestras = []; velocidades = []; ultimasMuestras = perdido = 0;
+  grabadora = voz = null;
+  $("descargarVoz").hidden = true;
   vehiculoViaje = vehiculo;
   dibujarTablero();
   mostrarVelocidad(0);
   $("tablero").toggleAttribute("hidden", !$("conAguja").checked);
   inicio = performance.now();
   grabando = true;
+  if (microfono) grabarVoz(microfono);
   window.addEventListener("devicemotion", alMover);
   gps = navigator.geolocation?.watchPosition(alUbicar,
     () => aviso("Sin GPS no puedo distinguir frenadas de aceleradas, pero sigo midiendo."),
@@ -285,7 +318,7 @@ async function iniciar() {
   $("velocidad").textContent = $("acel").textContent = $("hz").textContent = "--";
   $("tiempo").textContent = "0:00";
   $("vivo").hidden = false;
-  $("resultado").hidden = $("calculadora").hidden = $("ayuda").hidden = $("vehiculos").hidden = $("opcionAguja").hidden = true;
+  $("resultado").hidden = $("calculadora").hidden = $("ayuda").hidden = $("vehiculos").hidden = $("opcionAguja").hidden = $("opcionVoz").hidden = true;
   document.body.classList.add("viajando");
   window.scrollTo(0, 0);
   $("boton").textContent = "Terminar viaje"; $("boton").className = "parar";
@@ -295,13 +328,16 @@ function terminar() {
   const fin = (performance.now() - inicio) / 1000;
   aviso("");
   grabando = false;
+  if (grabadora?.state === "recording") grabadora.stop();
+  const ahora = new Date(); // hora local, no la de Londres
+  nombreViaje = `viaje_${vehiculoViaje}_${new Date(ahora - ahora.getTimezoneOffset() * 60000).toISOString().slice(0, 16).replace(/[T:]/g, "-")}`;
   window.removeEventListener("devicemotion", alMover);
   if (gps != null) navigator.geolocation.clearWatch(gps);
   bloqueo?.release(); bloqueo = null;
   clearInterval(reloj);
   $("vivo").hidden = true;
   document.body.classList.remove("viajando");
-  $("calculadora").hidden = $("ayuda").hidden = $("vehiculos").hidden = $("opcionAguja").hidden = false;
+  $("calculadora").hidden = $("ayuda").hidden = $("vehiculos").hidden = $("opcionAguja").hidden = $("opcionVoz").hidden = false;
   $("boton").textContent = "Iniciar otro viaje"; $("boton").className = "";
   if (!muestras.length) return aviso("No se grabó nada: no llegaron datos de los sensores.");
   mostrar(analizar(muestras, velocidades, { ...LIMITES, acel: VEHICULOS[vehiculoViaje].acel, brusco: VEHICULOS[vehiculoViaje].brusco }, fin));
@@ -359,10 +395,14 @@ function descargar() {
     while (k + 1 < velocidades.length && velocidades[k + 1].t <= m.t) k++;
     lineas.push([m.t, ...m.lineal, ...m.total, ...m.giro].map((n) => n.toFixed(4)).join(",") + "," + (k < 0 ? "" : velocidades[k].v.toFixed(2)));
   }
+  guardar(new Blob([lineas.join("\n")], { type: "text/csv" }), "csv");
+}
+
+// El CSV y el audio salen con el mismo nombre.
+function guardar(archivo, extension) {
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([lineas.join("\n")], { type: "text/csv" }));
-  const ahora = new Date(); // hora local, no la de Londres
-  a.download = `viaje_${vehiculoViaje}_${new Date(ahora - ahora.getTimezoneOffset() * 60000).toISOString().slice(0, 16).replace(/[T:]/g, "-")}.csv`;
+  a.href = URL.createObjectURL(archivo);
+  a.download = `${nombreViaje}.${extension}`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
@@ -385,8 +425,13 @@ function calcularFrenado() {
   $("frenado").textContent = `Tarda ${f.tiempo.toFixed(1)} segundos en parar. Al doble de velocidad serían ${doble.distancia.toFixed(0)} metros, 4 veces la distancia.`;
 }
 
-$("boton").onclick = () => (grabando ? terminar() : iniciar());
+$("boton").onclick = async () => {
+  if (grabando) return terminar();
+  $("boton").disabled = true; // mientras se responden los permisos
+  try { await iniciar(); } finally { $("boton").disabled = false; }
+};
 $("descargar").onclick = descargar;
+$("descargarVoz").onclick = () => guardar(voz, voz.type.includes("mp4") ? "m4a" : "webm");
 $("conAguja").checked = localStorage.getItem("aguja") !== "no";
 $("conAguja").onchange = (e) => localStorage.setItem("aguja", e.target.checked ? "si" : "no");
 $("fv").oninput = $("fa").oninput = calcularFrenado;

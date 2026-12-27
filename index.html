@@ -51,6 +51,8 @@
   @media (prefers-reduced-motion: reduce) { .aguja, .avance { transition: none; } }
   .opcion { display: flex; align-items: center; justify-content: space-between; min-height: 48px; margin-top: 8px; padding: 0 4px; }
   .opcion input { width: 24px; height: 24px; accent-color: var(--accion); }
+  .medidor { display: block; height: 10px; margin-top: 6px; border-radius: 5px; background: var(--linea); overflow: hidden; }
+  .medidor i { display: block; width: 0; height: 100%; background: var(--accion); }
   .pareja { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
   .pareja .tarjeta { margin: 0; padding: 14px 16px; }
   .pareja b { display: block; font-size: 1.8rem; line-height: 1.2; font-variant-numeric: tabular-nums; }
@@ -114,7 +116,7 @@
 <label class="opcion" id="opcionAguja">Velocímetro con aguja<input type="checkbox" id="conAguja" checked></label>
 <div id="opcionVoz">
   <label class="opcion">Grabar voz durante el viaje<input type="checkbox" id="conVoz" autocomplete="off"></label>
-  <p class="nota" style="padding:0 4px">Para ir diciendo las maniobras. El audio se queda en tu celular. Avísales a los que van contigo.</p>
+  <p class="nota" style="padding:0 4px">Para ir diciendo las maniobras. Antes de arrancar, inicia el viaje, habla y mira que la barra de voz suba. El audio se queda en tu celular. Avísales a los que van contigo.</p>
 </div>
 
 <section id="vivo" hidden>
@@ -131,7 +133,7 @@
     <div class="tarjeta"><span class="nota">Tiempo</span><b id="tiempo">0:00</b></div>
     <div class="tarjeta" id="cajaAcel"><span class="nota">Aceleración, m/s²</span><b id="acel">--</b></div>
   </div>
-  <p class="nota" style="margin-top:12px"><span id="hz">--</span> lecturas por segundo<span id="grabandoVoz" hidden> · Grabando voz</span></p>
+  <p class="nota" style="margin-top:12px"><span id="hz">--</span> lecturas por segundo<span id="grabandoVoz" hidden> · Grabando voz<span class="medidor" aria-hidden="true"><i id="nivelVoz"></i></span></span></p>
 </section>
 
 <button id="boton">Iniciar viaje</button>
@@ -267,12 +269,34 @@ function refrescar() {
   $("cajaAcel").classList.toggle("duro", pico > acel && pico <= brusco);
 }
 
+// Barra con lo que oye el microfono, para ver antes de arrancar si la voz llega.
+// Devuelve la funcion que la apaga.
+function medirVoz(microfono) {
+  const contexto = new AudioContext(), analizador = contexto.createAnalyser();
+  contexto.createMediaStreamSource(microfono).connect(analizador);
+  contexto.resume();
+  const onda = new Float32Array(analizador.fftSize);
+  let nivel = 0;
+  const cada = setInterval(() => {
+    analizador.getFloatTimeDomainData(onda);
+    const fuerza = Math.sqrt(onda.reduce((s, x) => s + x * x, 0) / onda.length);
+    // De -60 dB (nada) a -10 dB (muy duro). Sube de una y baja despacio, para alcanzar a verla.
+    const ahora = Math.min(100, Math.max(0, (20 * Math.log10(fuerza || 1e-6) + 60) * 2));
+    nivel = Math.max(ahora, nivel - 6);
+    $("nivelVoz").style.width = nivel + "%";
+  }, 100);
+  return () => { clearInterval(cada); contexto.close(); $("nivelVoz").style.width = 0; };
+}
+
 // El audio arranca con el reloj del viaje: el minuto 5:20 del audio es el 5:20 del viaje.
 function grabarVoz(microfono) {
   const partes = [], esta = new MediaRecorder(microfono, { audioBitsPerSecond: 32000 });
   grabadora = esta;
+  let apagarBarra = () => {};
+  try { apagarBarra = medirVoz(microfono); } catch { /* sin barra, pero se graba igual */ }
   esta.ondataavailable = (e) => { if (e.data.size) partes.push(e.data); };
   esta.onstop = () => {
+    apagarBarra();
     microfono.getTracks().forEach((pista) => pista.stop());
     $("grabandoVoz").hidden = true;
     if (grabadora !== esta) return; // ya empezo otro viaje
@@ -296,7 +320,8 @@ async function iniciar() {
   let microfono = null;
   if ($("conVoz").checked) {
     if (!navigator.mediaDevices || typeof MediaRecorder === "undefined") return aviso("Este navegador no puede grabar voz. Quita esa opción para iniciar.");
-    microfono = await navigator.mediaDevices.getUserMedia({ audio: true }).catch(() => null);
+    // El filtro de ruido y el de eco borran las voces lejanas junto con el motor.
+    microfono = await navigator.mediaDevices.getUserMedia({ audio: { noiseSuppression: false, echoCancellation: false, autoGainControl: true } }).catch(() => null);
     if (!microfono) return aviso("Sin permiso del micrófono no se puede grabar voz. Dale permiso o quita esa opción para iniciar.");
   }
   muestras = []; velocidades = []; ultimasMuestras = perdido = 0;
